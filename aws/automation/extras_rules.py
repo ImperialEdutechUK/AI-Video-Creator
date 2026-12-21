@@ -169,6 +169,18 @@ def podcast_audio_title(unit: int, course_raw: str) -> str:
     return f"Podcast U{unit} - {course_title(course_raw)}"
 
 
+# Ofqual unit reference numbers in WordPress section names
+# ("Unit 2: Introduction to Accounting Principles [M/618/4154]") never go into
+# the materials: with or without brackets, any letter/3 digits/4 digits.
+_UNIT_CODE_RE = re.compile(r"\s*(?:[\[(]\s*[A-Z]\s*/\s*\d{3}\s*/\s*\d{4}\s*[\])]|\b[A-Z]\s*/\s*\d{3}\s*/\s*\d{4}\b)")
+
+
+def clean_unit_title(unit_title: str) -> str:
+    """'Unit 2: Introduction to Accounting Principles [M/618/4154]' ->
+    'Unit 2: Introduction to Accounting Principles'."""
+    return norm_space(_UNIT_CODE_RE.sub(" ", unit_title or "")).rstrip(" -:–—,;")
+
+
 def podcast_file_name(unit_title: str) -> str:
     """The Podcast Creator's own naming: 'Unit 2 - Health and Safety' ->
     'Unit_2_-_Health_and_Safety.mp4'."""

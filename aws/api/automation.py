@@ -670,9 +670,13 @@ def course_folder(drive, job: dict) -> str:
     parts = [p.strip() for p in (job.get("awarding_body", ""), job["course_name"]) if p and p.strip()]
     name = drive._clean(" - ".join(parts))
     key = (root, name.lower())
-    if key in _course_folders:
-        return _course_folders[key]
     svc = drive.get_service()
+    # A warm Lambda keeps the id in memory: re-check it, because a person may
+    # have moved the folder to the bin since (videos then vanish into the bin).
+    if key in _course_folders:
+        if _folder_usable(svc, _course_folders[key]):
+            return _course_folders[key]
+        del _course_folders[key]
     pk = "AUTOFOLDER#" + hashlib.sha1(f"{root}|{name.lower()}".encode()).hexdigest()[:24]
     deadline = time.time() + FOLDER_WAIT_SECONDS
     try:

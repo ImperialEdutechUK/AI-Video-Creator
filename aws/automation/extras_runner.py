@@ -169,8 +169,9 @@ def _start_podcast(store: Store, page, item: dict, work: Path) -> bool:
 def _render_podcast(item: dict, audio: Path, work: Path) -> Path:
     import podcast_creator  # the Podcast Creator tool's own rendering code (unchanged copy)
     thumb = work / "thumbnail.jpg"
-    out = work / er.podcast_file_name(item["unit_title"])
-    podcast_creator.create_thumbnail(er.course_title(item["course_raw"]), item["unit_title"], str(thumb))
+    unit_title = er.clean_unit_title(item["unit_title"])   # no unit codes on the thumbnail / in the name
+    out = work / er.podcast_file_name(unit_title)
+    podcast_creator.create_thumbnail(er.course_title(item["course_raw"]), unit_title, str(thumb))
     podcast_creator.create_video(str(thumb), str(audio), str(out))
     if out.stat().st_size < 100_000:
         raise CreatorError("The rendered podcast video is too small.")

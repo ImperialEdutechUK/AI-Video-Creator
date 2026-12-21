@@ -163,6 +163,16 @@ class DriveFolders(unittest.TestCase):
         second = self.a.course_folder(fake_drive(svc), self.JOB)
         self.assertNotEqual(first, second)
 
+    def test_trashed_folder_is_replaced_in_a_warm_lambda(self):
+        # The id stays in memory between saves: a folder binned since must
+        # not keep receiving videos (they vanished into the bin, 2026-12-11).
+        svc = FakeDriveService()
+        first = self.a.course_folder(fake_drive(svc), self.JOB)
+        svc.folders[0]["trashed"] = True
+        second = self.a.course_folder(fake_drive(svc), self.JOB)
+        self.assertNotEqual(first, second)
+        self.assertFalse(svc.folders[1]["trashed"])
+
 
 if __name__ == "__main__":
     unittest.main()

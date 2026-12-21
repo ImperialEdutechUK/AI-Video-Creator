@@ -133,24 +133,52 @@ def pdf_matches(pdf: Path, course: str, unit: int) -> str | None:
         text = " ".join((reader.pages[i].extract_text() or "") for i in range(min(3, len(reader.pages))))
     except Exception as e:
         return f"the PDF could not be read ({e.__class__.__name__})"
+    return text_matches(text, course, unit)
+
+
+_COURSE_STOP_WORDS = {"in", "and", "the", "for", "of", "to", "rqf", "a", "an", "with", "extended"}
+# "researched in Unit 1": a mention of another unit, not the PDF's own unit
+_UNIT_CROSS_REF = r"(?:in|from|see|of|to|during|after|before|and|with)\s+"
+
+
+def _course_words(course: str) -> list[str]:
+    """The words of the course name a PDF must mostly show. Left out: the
+    pathway in brackets ('(Software Engineer)', '(Managing People)'), anything
+    after a spaced dash ('– RQF') and 'Extended': units shared by a course's
+    pathways and its Extended version are labelled with the shared name
+    ('Level 5 Extended Diploma in Computing')."""
+    c = re.sub(r"\([^)]*\)", " ", course)
+    c = re.split(r"\s[–—-]\s", c)[0]
+    return [w for w in re.sub(r"[^a-z0-9 ]", " ", c.lower()).split() if w not in _COURSE_STOP_WORDS]
+
+
+def _spaced_runs(flat: str) -> list[str]:
+    """Letter-spaced headings ('l e v e l 3 a w a r d') joined up ('level3award')."""
+    return ["".join(m.group(0).split()) for m in re.finditer(r"(?:\b[a-z0-9] ){3,}[a-z0-9]\b", flat)]
+
+
+def text_matches(text: str, course: str, unit: int) -> str | None:
+    """pdf_matches on the text of the PDF's first pages."""
     flat = " ".join(re.sub(r"[^a-z0-9 ]", " ", text.lower()).split())
     if not flat:
         return None  # scanned/image-only PDF: nothing to compare, allow
-    words = [w for w in re.sub(r"[^a-z0-9 ]", " ", course.lower()).split()
-             if w not in {"in", "and", "the", "for", "of", "to", "rqf", "a", "an", "with"}]
-    found = sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", flat))
+    runs = _spaced_runs(flat)
+    head = " ".join(text.split())[:160]
+    words = _course_words(course)
+    found = sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", flat) or any(w in r for r in runs))
     level = re.search(r"(?i)\blevel\s*0*(\d+)", course)
-    if level and not re.search(rf"\blevel\s*0*{level.group(1)}\b", flat):
-        head = " ".join(text.split())[:160]
-        return f"the PDF linked in WordPress is not for a Level {level.group(1)} course (it starts: \"{head}\")"
+    if level:
+        n = level.group(1)
+        if not (re.search(rf"\blevel\s*0*{n}\b", flat) or any(re.search(rf"level0*{n}(?!\d)", r) for r in runs)):
+            return f"the PDF linked in WordPress is not for a Level {n} course (it starts: \"{head}\")"
     if words and found / len(words) < 0.75:
-        head = " ".join(text.split())[:160]
         return f"the PDF linked in WordPress seems to be for another course (it starts: \"{head}\")"
-    # Many chapter PDFs don't say "Unit N" at all; only reject one that names a
-    # different unit.
-    units = {int(u) for u in re.findall(r"\bunit\s*0*(\d{1,3})\b", flat)}
+    # Many chapter PDFs don't say "Unit N" at all; only reject one that names
+    # other units but not this one. "As you did in Unit 1" is not the PDF's own unit.
+    units = {int(m.group(1)) for m in re.finditer(r"\bunit\s*0*(\d{1,3})\b", flat)
+             if not re.search(rf"\b{_UNIT_CROSS_REF}$", flat[:m.start()])}
+    units |= {int(u) for r in runs for u in re.findall(r"unit0*(\d{1,3})", r)[:1]}
     if units and unit not in units:
-        head = " ".join(text.split())[:160]
         return (f"the PDF linked in WordPress is for Unit {', '.join(map(str, sorted(units)))}, not Unit {unit} "
                 f"(it starts: \"{head}\")")
     return None
@@ -544,16 +572,43 @@ def _set_audio_format(page: Page, dialog) -> None:
     page.wait_for_timeout(800)
     if "mat-mdc-radio-checked" not in (radio.first.get_attribute("class") or ""):
         raise CreatorError(f"The Audio Overview format did not switch to '{AUDIO_FORMAT}'.")
-    toggle = dialog.locator("mat-button-toggle").filter(
-        has=page.get_by_text(AUDIO_LENGTH, exact=True))
-    if toggle.count() != 1:
-        raise CreatorError(f"The Audio Overview has no '{AUDIO_LENGTH}' length option.")
-    chosen = lambda: "mat-button-toggle-checked" in (toggle.get_attribute("class") or "")
-    if not chosen():
-        toggle.locator("button").click()
-        page.wait_for_timeout(500)
-    if not chosen():
-        raise CreatorError(f"The Audio Overview length did not switch to '{AUDIO_LENGTH}'.")
+    _set_audio_length(page, dialog)
+
+
+def _set_audio_length(page: Page, dialog) -> None:
+    """Length is a drop-down menu (Short / Default / Long) since early Dec 2026;
+    it used to be a row of toggle buttons, which is still handled."""
+    toggle = dialog.locator("mat-button-toggle").filter(has=page.get_by_text(AUDIO_LENGTH, exact=True))
+    if toggle.count() == 1:
+        chosen = lambda: "mat-button-toggle-checked" in (toggle.get_attribute("class") or "")
+        if not chosen():
+            toggle.locator("button").click()
+            page.wait_for_timeout(500)
+        if not chosen():
+            raise CreatorError(f"The Audio Overview length did not switch to '{AUDIO_LENGTH}'.")
+        return
+    trigger = dialog.locator("button[aria-labelledby^='episodeLength-label']")
+    if trigger.count() != 1:
+        raise CreatorError(f"The Audio Overview has no Length menu (looked for '{AUDIO_LENGTH}').")
+    shown = lambda: trigger.locator(".nb-select-trigger-label").inner_text().strip()
+    if shown() != AUDIO_LENGTH:
+        trigger.click()
+        panel = page.locator(".nb-select-menu-panel").last
+        try:
+            panel.wait_for(timeout=10_000)
+        except PWTimeout:
+            raise CreatorError("The Audio Overview Length menu did not open.") from None
+        option = panel.get_by_role("menuitemradio").filter(
+            has=page.get_by_text(AUDIO_LENGTH, exact=True))
+        if option.count() != 1:
+            choices = [t.strip().split("\n")[0] for t in panel.get_by_role("menuitemradio").all_inner_texts()]
+            page.keyboard.press("Escape")  # closes only the menu
+            raise CreatorError(f"The Audio Overview Length menu has no '{AUDIO_LENGTH}' option "
+                               f"(it shows {choices}).")
+        option.click()
+        page.wait_for_timeout(800)
+    if shown() != AUDIO_LENGTH:
+        raise CreatorError(f"The Audio Overview length did not switch to '{AUDIO_LENGTH}' (shows '{shown()}').")
 
 
 def start_audio(page: Page, sources: list[str], prompt: str, dry_run: bool = False, screenshot: str = "") -> None:

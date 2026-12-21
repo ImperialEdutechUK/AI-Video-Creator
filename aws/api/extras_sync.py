@@ -140,7 +140,9 @@ def existing_file(drive, folder_id: str, names: list[str]) -> dict | None:
 def target_names(kind: er.Kind, unit: int, unit_title: str) -> list[str]:
     """The file the bot makes, plus the names people used for the same thing."""
     if kind is er.PODCAST:
-        return [er.podcast_file_name(unit_title)]
+        # the clean name, and the old one with the unit code (made before codes were removed)
+        return list(dict.fromkeys([er.podcast_file_name(er.clean_unit_title(unit_title)),
+                                   er.podcast_file_name(unit_title)]))
     return [er.studyguide_file_name(unit), f"unit {unit}.docx", f"unit-{unit}.pdf", f"unit {unit}.pdf",
             f"unit-{er.two_digits(unit)}.docx"]
 
@@ -250,7 +252,7 @@ def _claim(client, doc_wb: Workbook, kind: er.Kind, row, pk: str, unit) -> bool:
                 "created_at": now, "updated_at": now, "doc_row": row.row,
                 "doc_wb_drive": doc_wb.drive_id, "doc_wb_item": doc_wb.item_id, "doc_ws_id": doc_wb.worksheet_id,
                 "course_raw": row.course_raw, "course_link": row.link, "unit": row.unit,
-                "unit_title": unit.unit_title[:200],
+                "unit_title": er.clean_unit_title(unit.unit_title)[:200],
                 "chapters": [{"n": c.number, "title": c.title[:200], "pdf_url": c.pdf_urls[0]}
                              for c in sorted(unit.chapters, key=lambda c: c.number)],
             },
