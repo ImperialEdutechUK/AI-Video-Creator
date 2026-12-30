@@ -104,9 +104,11 @@ def active_units() -> list[dict]:
 
 def needs_task(units: list[dict] | None = None) -> bool:
     """True when the NotebookLM task has creator work (start or check videos)."""
-    for u in units if units is not None else active_units():
-        if u.get("cstate") == "chapters" and any(
-                c.get("state") in ("queued", "starting", "generating") for c in u.get("chapters", [])):
+    units = units if units is not None else active_units()
+    # While paused nothing new can start, so only videos already being made need a task.
+    states = ("starting", "generating") if units and paused() else ("queued", "starting", "generating")
+    for u in units:
+        if u.get("cstate") == "chapters" and any(c.get("state") in states for c in u.get("chapters", [])):
             return True
     return False
 
@@ -315,7 +317,8 @@ def _check_stale(u: dict) -> None:
     NotebookLM limit, which is not the unit's fault."""
     now = time.time()
     name = f"Unit {u.get('unit')} of {u.get('awarding_body', '')} {u.get('course_name')} (Doc Formatting row {u.get('doc_row')})"
-    waiting = paused() or (A.google_signout() is not None) or (wp_signout() is not None)
+    waiting = (paused() or ("Google sign-in needed" if A.google_signout() is not None else "")
+               or ("WordPress sign-in needed" if wp_signout() is not None else ""))
     if A._n(u.get("created_at"), now) < now - UNIT_MAX_SECONDS and not waiting:
         chapters = [c if c.get("state") == "ready" else
                     {**c, "state": "failed", "error": f"Not finished within {UNIT_MAX_SECONDS // 3600} hours "

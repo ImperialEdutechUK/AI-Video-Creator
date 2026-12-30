@@ -38,6 +38,7 @@ from playwright.sync_api import Error as BrowserError
 
 import creator
 import extras_rules as er
+import notebook_cleanup
 import studyguide as sg
 from creator import CreatorError, NotebookUnavailable, QuotaReached
 from studyguide import StudyGuideError
@@ -86,9 +87,9 @@ class Store:
                                ExpressionAttributeValues=values)
         item.update(fields)
 
-    def pause(self, reason: str) -> None:
+    def pause(self, reason: str, seconds: int = 3 * 3600) -> None:
         self.table.put_item(Item={"pk": "AUTOCFG#creator_pause", "kind": "autocfg", "reason": reason[:300],
-                                  "until": Decimal(str(time.time() + 3 * 3600)), "updated_at": _now()})
+                                  "until": Decimal(str(time.time() + seconds)), "updated_at": _now()})
 
     def paused(self) -> bool:
         p = self.table.get_item(Key={"pk": "AUTOCFG#creator_pause"}).get("Item")
@@ -240,6 +241,7 @@ def run_podcasts(store: Store, page, notebook_url: str, deadline: float, work: P
             _fail(store, item, str(e))
         finally:
             _escape(page)
+    notebook_cleanup.tidy(page, store.table, deadline, alert)
     if store.paused():
         return report
     generating = sum(1 for u in units if u.get("state") == "audio")
@@ -251,10 +253,7 @@ def run_podcasts(store: Store, page, notebook_url: str, deadline: float, work: P
                 report["podcasts_started"] += 1
             generating += 1
         except QuotaReached as e:
-            store.pause(f"NotebookLM limit: {e}")
-            if alert:
-                alert("creator_quota", "SLC automation: NotebookLM limit reached",
-                      f"NotebookLM won't make more right now:\n\n{e}\n\nThe bot waits 3 hours and tries again.")
+            notebook_cleanup.pause_for_limit(store, e, alert)
             break
         except StudyGuideError as e:   # wrong PDF in WordPress: a person must fix the page
             _fail(store, item, f"Not made: {e}", final=True)

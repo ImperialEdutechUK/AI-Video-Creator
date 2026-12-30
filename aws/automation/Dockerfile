@@ -13,7 +13,7 @@ RUN apt-get update \
     && python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
-COPY aws/automation/rules.py aws/automation/notebooklm.py aws/automation/runner.py aws/automation/creator.py aws/automation/creator_rules.py aws/automation/creator_runner.py ./
+COPY aws/automation/rules.py aws/automation/notebooklm.py aws/automation/runner.py aws/automation/creator.py aws/automation/creator_rules.py aws/automation/creator_runner.py aws/automation/notebook_cleanup.py ./
 # Unit podcasts and study guides. podcast_creator.py + fonts/ are an unchanged copy
 # of the Podcast Creator tool's rendering code (Podcast-Creator/backend).
 COPY aws/automation/extras_rules.py aws/automation/extras_runner.py aws/automation/studyguide.py aws/automation/garamond_widths.py aws/automation/podcast_creator.py ./

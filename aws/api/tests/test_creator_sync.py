@@ -145,6 +145,14 @@ class CreatorSync(unittest.TestCase):
         self.assertEqual(units[0]["course_name"], "Level 2 Award in Support Work in Schools and Colleges")
         self.assertEqual([c["state"] for c in units[0]["chapters"]], ["queued"] * 3)
         self.assertTrue(self.C.needs_task(units))
+        # paused (notebook full / daily limit): no task for queued chapters, still one for videos being made
+        import time
+        from decimal import Decimal
+        self.C.A.table.put_item(Item={"pk": "AUTOCFG#creator_pause", "reason": "full",
+                                      "until": Decimal(str(int(time.time()) + 600))})
+        self.assertFalse(self.C.needs_task(units))
+        units[0]["chapters"][0]["state"] = "generating"
+        self.assertTrue(self.C.needs_task(units))
 
     def test_skips_units_already_in_the_log(self):
         g = self.graph([["QUALIFI Level 4 Diploma in Cyber Security (RQF)", LINK, "2", "A", "", "", "", "", ""]],

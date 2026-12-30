@@ -12,6 +12,7 @@ deletes anything.
 from __future__ import annotations
 
 import logging
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -58,6 +59,13 @@ class CreatorError(Exception):
 
 class QuotaReached(Exception):
     """NotebookLM says the account can't make more videos right now."""
+
+
+class NotebookFull(QuotaReached):
+    """The notebook has no room for another source ("Add source" is greyed out)."""
+
+
+NEAR_FULL = 450       # sources; NotebookLM's limit is about 500
 
 
 class NotebookUnavailable(Exception):
@@ -194,7 +202,7 @@ def open_notebook(page: Page, url: str) -> None:
     if "/accessrequest/" in page.url:
         raise NotebookUnavailable("The content team account has no access to the PCS notebook.")
     try:
-        page.get_by_role("button", name="Add source").wait_for(timeout=60_000)
+        page.get_by_role("button", name="Add source").wait_for(timeout=180_000)  # a full notebook is slow
     except PWTimeout:
         raise NotebookUnavailable(f"The PCS notebook did not open ({page.url[:100]}).") from None
     page.wait_for_timeout(3_000)
@@ -217,11 +225,50 @@ def source_names(page: Page) -> list[str]:
     return labels
 
 
+def close_popups(page: Page) -> None:
+    for _ in range(2):   # a dialog, then a menu
+        try:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(500)
+        except Exception:
+            return
+
+
+def _click_add_source(page: Page) -> None:
+    btn = page.get_by_role("button", name="Add source")
+    try:
+        btn.click(timeout=30_000)
+    except PWTimeout:
+        # NotebookLM greys the button out when the notebook has no room left.
+        if btn.count() == 1 and btn.is_disabled():
+            count = len(source_names(page))
+            text = page.evaluate("() => document.body.innerText")
+            if re.search(r"(?i)reached its source limit", text) or count >= NEAR_FULL:
+                raise NotebookFull(f"the notebook has reached its source limit ({count} sources).") from None
+        raise
+
+
+def remove_source(page: Page, name: str) -> None:
+    """Permanently remove the source called exactly `name` from the notebook."""
+    btn = page.locator("button.source-item-more-button[aria-description=" + json.dumps(name, ensure_ascii=False) + "]")
+    if btn.count() != 1:
+        raise CreatorError(f"{btn.count()} sources are called {name!r}; not removing any.")
+    btn.scroll_into_view_if_needed(timeout=10_000)
+    btn.click(timeout=10_000)
+    page.get_by_role("menuitem", name=re.compile(r"Remove source", re.I)).click(timeout=10_000)
+    dialog = page.locator("mat-dialog-container").last
+    dialog.wait_for(timeout=10_000)
+    if " ".join(name.split()) not in " ".join(dialog.inner_text().split()):
+        raise CreatorError(f"The confirmation box was not about {name!r}; nothing removed.")
+    dialog.get_by_role("button", name="Delete", exact=True).click(timeout=10_000)
+    btn.wait_for(state="detached", timeout=20_000)
+
+
 def upload_source(page: Page, pdf: Path, timeout_s: int = 300) -> None:
     """Upload a PDF as a source and wait until NotebookLM has read it."""
     if pdf.name in source_names(page):
         return
-    page.get_by_role("button", name="Add source").click()
+    _click_add_source(page)
     dialog = page.locator("mat-dialog-container").last
     dialog.wait_for(timeout=20_000)
     with page.expect_file_chooser(timeout=20_000) as fc:
@@ -245,7 +292,7 @@ def add_text_source(page: Page, name: str, text: str, timeout_s: int = 180) -> N
     if name in source_names(page):
         return
     before = source_names(page)
-    page.get_by_role("button", name="Add source").click()
+    _click_add_source(page)
     dialog = page.locator("mat-dialog-container").last
     dialog.wait_for(timeout=20_000)
     dialog.get_by_role("button", name=re.compile(r"Copied text")).click()

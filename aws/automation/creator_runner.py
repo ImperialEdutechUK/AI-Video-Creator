@@ -29,6 +29,7 @@ from botocore.exceptions import ClientError
 
 import creator
 import creator_rules as cr
+import notebook_cleanup
 from playwright.sync_api import Error as BrowserError
 
 from creator import CreatorError, NotebookUnavailable, QuotaReached
@@ -90,9 +91,9 @@ class Store:
                 raise
         return True
 
-    def pause(self, reason: str) -> None:
+    def pause(self, reason: str, seconds: int = QUOTA_PAUSE_SECONDS) -> None:
         self.table.put_item(Item={"pk": "AUTOCFG#creator_pause", "kind": "autocfg", "reason": reason[:300],
-                                  "until": Decimal(str(time.time() + QUOTA_PAUSE_SECONDS)), "updated_at": _now()})
+                                  "until": Decimal(str(time.time() + seconds)), "updated_at": _now()})
 
     def paused(self) -> bool:
         p = self.table.get_item(Key={"pk": "AUTOCFG#creator_pause"}).get("Item")
@@ -188,7 +189,8 @@ def run(context, table, notebook_url: str, deadline: float, alert=None) -> dict:
                             log.warning("Unit %s chapter %s: %s - will retry next run", unit.get("unit"), ch.get("n"), e)
             store.finish_unit_if_done(unit)
 
-        # 2. start new videos
+        # 2. make room if the notebook is filling up, then start new videos
+        notebook_cleanup.tidy(page, table, deadline, alert)
         if store.paused():
             report["paused"] = True
             return report
@@ -239,11 +241,7 @@ def run(context, table, notebook_url: str, deadline: float, alert=None) -> dict:
                     log.info("Started U%sC%s - %s (%s)", u, n, course, artifact_id)
                 except QuotaReached as e:
                     store.save_chapter(unit, i, state="queued", attempts=int(ch.get("attempts", 0)))
-                    store.pause(f"NotebookLM limit: {e}")
-                    if alert:
-                        alert("creator_quota", "SLC automation: NotebookLM video limit reached",
-                              f"NotebookLM won't make more videos right now:\n\n{e}\n\n"
-                              "The creator waits 3 hours and tries again. Nothing is lost.")
+                    notebook_cleanup.pause_for_limit(store, e, alert)
                     report["paused"] = True
                     return report
                 except (CreatorError, OSError, BrowserError) as e:  # one chapter's problem never stops the run

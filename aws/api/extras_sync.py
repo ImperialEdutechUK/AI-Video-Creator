@@ -75,7 +75,13 @@ def items(kind: er.Kind, active_only: bool = True) -> list[dict]:
 
 
 def needs_task() -> bool:
-    return ENABLED and any(i.get("state") in er.RUNNER_STATES for k in er.KINDS for i in items(k))
+    if not ENABLED:
+        return False
+    work = [(k, i) for k in er.KINDS for i in items(k) if i.get("state") in er.RUNNER_STATES]
+    # A queued podcast can't start while NotebookLM is paused (study guides don't use it).
+    if work and all(k is er.PODCAST and i.get("state") == "queued" for k, i in work):
+        return not C.paused()
+    return bool(work)
 
 
 # ── Drive ────────────────────────────────────────────────────────────────
