@@ -37,7 +37,7 @@ class FakeNotebook:
 
     def patch(self, test):
         for name in ("open_notebook", "studio_items", "upload_source", "generate", "item_sources", "rename_item",
-                     "share_link", "pdf_matches", "add_text_source", "pdf_text"):
+                     "share_link", "pdf_matches", "cover_problem", "add_text_source", "pdf_text"):
             p = mock.patch.object(creator, name, getattr(self, name))
             p.start()
             test.addCleanup(p.stop)
@@ -88,6 +88,9 @@ class FakeNotebook:
     def pdf_matches(self, pdf, course, unit):
         return "the PDF linked in WordPress is for Unit 3, not Unit 1" if b"wrong" in pdf.read_bytes() else None
 
+    def cover_problem(self, pdf, title, chapter):
+        return "the PDF's cover says Chapter 9" if b"badcover" in pdf.read_bytes() else None
+
 
 class Ctx:
     def new_page(self):
@@ -120,6 +123,22 @@ class Runner(unittest.TestCase):
             "pk": "CUNIT#1", "kind": "cunit", "active": "C", "cstate": "chapters", "created_at": Decimal("1"),
             "unit": 1, "course_name": COURSE, "awarding_body": "NCFE CACHE", "doc_row": 533,
             "chapters": [{"n": n, "pdf_url": pdf(n), "state": "queued", "attempts": 0} for n in range(1, chapters + 1)]})
+
+    def test_unit_numbered_by_order_is_all_or_nothing(self):
+        for bad in (True, False):
+            self.unit(3, pdf=lambda n: f"https://x/{'badcover' if bad and n == 3 else 'ok'}{n}.pdf")
+            it = self.get()
+            for c in it["chapters"]:
+                c.update(by_order=True, title=f"Lesson {c['n']}")
+            self.table.put_item(Item=it)
+            self.run_once()
+            chapters = self.get()["chapters"]
+            if bad:
+                self.assertEqual({c["state"] for c in chapters}, {"failed"})
+                self.assertIn("Chapter 3: the PDF's cover says Chapter 9", chapters[0]["error"])
+                self.assertEqual(self.nb.uploaded, [])
+            else:
+                self.assertEqual({c["state"] for c in chapters}, {"generating"})
 
     def run_once(self):
         return R.run(Ctx(), self.table, "https://notebook.google.com/notebook/nb", time.time() + 600,

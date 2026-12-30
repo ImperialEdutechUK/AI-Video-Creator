@@ -133,6 +133,26 @@ def _download_pdf(url: str, dest: Path) -> None:
     dest.write_bytes(data)
 
 
+def _order_problem(unit: dict, work: Path, checked: dict) -> str | None:
+    """For a unit whose chapters were numbered by their order (no "Chapter N" in
+    the lesson titles): every PDF must be this unit's and its cover must agree,
+    before any video is made. One doubtful chapter stops the whole unit."""
+    if not any(c.get("by_order") for c in unit["chapters"]):
+        return None
+    if unit["pk"] not in checked:
+        found = None
+        for c in unit["chapters"]:
+            pdf = work / f"cover-{unit['unit']}-{c['n']}.pdf"
+            _download_pdf(c["pdf_url"], pdf)
+            problem = (creator.pdf_matches(pdf, unit["course_name"], int(unit["unit"]))
+                       or creator.cover_problem(pdf, c["title"], int(c["n"])))
+            if problem:
+                found = f"Chapter {c['n']}: {problem}"
+                break
+        checked[unit["pk"]] = found
+    return checked[unit["pk"]]
+
+
 def run(context, table, notebook_url: str, deadline: float, alert=None) -> dict:
     """One creator pass. `alert(kind, subject, message)` emails the team."""
     store = Store(table)
@@ -194,6 +214,7 @@ def run(context, table, notebook_url: str, deadline: float, alert=None) -> dict:
         if store.paused():
             report["paused"] = True
             return report
+        order_checked: dict = {}
         generating = sum(1 for u in units for c in u["chapters"] if c.get("state") == "generating")
         for unit in units:
             for i, ch in enumerate(unit["chapters"]):
@@ -206,7 +227,7 @@ def run(context, table, notebook_url: str, deadline: float, alert=None) -> dict:
                 try:
                     raw = work / f"chapter-{u}-{n}.pdf"
                     _download_pdf(ch["pdf_url"], raw)
-                    problem = creator.pdf_matches(raw, course, u)
+                    problem = creator.pdf_matches(raw, course, u) or _order_problem(unit, work, order_checked)
                     if problem:
                         # Wrong PDF in WordPress: retrying can't help - a person must fix the page.
                         store.save_chapter(unit, i, state="failed", attempts=cr.MAX_ATTEMPTS,

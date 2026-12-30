@@ -259,7 +259,8 @@ def _claim(client, doc_wb: Workbook, kind: er.Kind, row, pk: str, unit) -> bool:
                 "doc_wb_drive": doc_wb.drive_id, "doc_wb_item": doc_wb.item_id, "doc_ws_id": doc_wb.worksheet_id,
                 "course_raw": row.course_raw, "course_link": row.link, "unit": row.unit,
                 "unit_title": er.clean_unit_title(unit.unit_title)[:200],
-                "chapters": [{"n": c.number, "title": c.title[:200], "pdf_url": c.pdf_urls[0]}
+                "chapters": [{"n": c.number, "title": c.title[:200], "pdf_url": c.pdf_urls[0],
+                              **({"by_order": True} if c.by_order else {})}
                              for c in sorted(unit.chapters, key=lambda c: c.number)],
             },
             ConditionExpression="attribute_not_exists(pk) OR #s = :sk",

@@ -72,7 +72,7 @@ class FakeNB:
 
     def patch(self, test):
         for name in ("open_notebook", "studio_items", "upload_source", "generate_audio", "item_sources",
-                     "rename_item", "download_item", "source_names", "pdf_matches"):
+                     "rename_item", "download_item", "source_names", "pdf_matches", "cover_problem"):
             p = mock.patch.object(creator, name, getattr(self, name))
             p.start()
             test.addCleanup(p.stop)
@@ -110,6 +110,9 @@ class FakeNB:
 
     def pdf_matches(self, pdf, course, unit):
         return "the PDF linked in WordPress is for Unit 9" if b"wrong" in pdf.read_bytes() else None
+
+    def cover_problem(self, pdf, title, chapter):
+        return "the PDF's cover says Chapter 9" if b"badcover" in pdf.read_bytes() else None
 
 
 class Ctx:

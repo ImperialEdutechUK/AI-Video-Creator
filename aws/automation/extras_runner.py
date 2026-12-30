@@ -124,6 +124,8 @@ def _unit_pdfs(item: dict, work: Path) -> list[tuple[dict, Path]]:
     for ch in sorted(item["chapters"], key=lambda c: int(c["n"])):
         p = _download_pdf(ch["pdf_url"], work / f"u{item['unit']}c{ch['n']}.pdf")
         problem = creator.pdf_matches(p, course, int(item["unit"]))
+        if not problem and ch.get("by_order"):
+            problem = creator.cover_problem(p, ch["title"], int(ch["n"]))
         if problem:
             raise StudyGuideError(f"Chapter {ch['n']}: {problem}")
         out.append((ch, p))

@@ -36,6 +36,7 @@ class Chapter:
     title: str
     post_id: str
     pdf_urls: list[str]
+    by_order: bool = False      # the title has no "Chapter N": numbered by its place in the unit
 
 
 @dataclass
@@ -55,12 +56,42 @@ _UNIT_SECTION_RE = re.compile(r"^\s*unit\s*0*(\d+)\b", re.I)
 _CHAPTER_RE = re.compile(r"^\s*chapter\s*0*(\d+)\b", re.I)
 # Extra items some units have next to each chapter ("Chapter 01: Quick Recap").
 _NOT_A_CHAPTER_RE = re.compile(r"(?i)\b(quick\s*recap|recap|summary|podcast|quiz)\b")
+# Items that are never a chapter in units whose chapter titles have no "Chapter N".
+# Anchored, so a real title such as "Understand Physical Activity" is not dropped.
+_EXTRA_ITEM_RE = re.compile(
+    r"(?i)^\s*(?:"
+    r"(?:unit|chapter)\s*0*\d+\s*[-–—:.]?\s*(?:quick\s*recap|recap|summary|podcast|activity|activities|quiz|"
+    r"study\s*guide|video|assignment)\b.*"
+    r"|(?:quick\s*recap|recap|assignment\s*(?:brief|submission)s?)\b.*"
+    r"|(?:unit\s*)?(?:summary|podcast(?:\s*summary)?|activity|activities|quiz|study\s*guide)\s*)$")
 _PDF_RE = re.compile(r'''file\s*=\s*["']([^"']+?\.pdf)["']''', re.I)
 _ANY_PDF_RE = re.compile(r'''https?://[^\s"'<>\]]+?\.pdf''', re.I)
 
 
 def _text(s: str) -> str:
     return " ".join(html.unescape(s).replace(" ", " ").split())
+
+
+def chapters_by_order(unit_number: int, items: list[tuple[str, str]]) -> list[Chapter]:
+    """The chapters of a unit whose lesson titles don't say "Chapter N": every
+    item (post id, title) that isn't an extra (recap, summary, activity,
+    assignment ...), numbered in the order of the list. "Chapter 02: Quick
+    Recap" items aren't needed, but where they exist they must agree."""
+    chapters: list[Chapter] = []
+    recaps: list[int] = []
+    for post_id, title in items:
+        m = _CHAPTER_RE.match(title)
+        if m:
+            recaps.append(int(m.group(1)))
+            if recaps[-1] != len(chapters):
+                raise WordPressError(f"Unit {unit_number}: {title!r} comes after {len(chapters)} chapter(s), so the "
+                                     "chapters can't be numbered safely.")
+        elif title and not _EXTRA_ITEM_RE.match(title):
+            chapters.append(Chapter(len(chapters) + 1, title, post_id, [], by_order=True))
+    if recaps and max(recaps) != len(chapters):
+        raise WordPressError(f"Unit {unit_number} has {len(chapters)} possible chapters but recaps up to Chapter "
+                             f"{max(recaps)}, so the chapters can't be numbered safely.")
+    return chapters
 
 
 class WordPress:
@@ -156,12 +187,16 @@ class WordPress:
             raise WordPressError(f"The course curriculum has {len(hits)} sections for Unit {unit_number}.")
         start, unit_title = hits[0]
         chapters: list[Chapter] = []
+        in_unit: list[tuple[str, str]] = []
         for kind, value, item_title in items[start + 1:]:
             if kind == "section":
                 break
+            in_unit.append((value, item_title))
             m = _CHAPTER_RE.match(item_title)
             if m and not _NOT_A_CHAPTER_RE.search(item_title):
                 chapters.append(Chapter(int(m.group(1)), item_title, value, []))
+        if not chapters:
+            chapters = chapters_by_order(unit_number, in_unit)
         if not chapters:
             raise WordPressError(f"Unit {unit_number} has no 'Chapter ...' items in the course curriculum.")
         numbers = [c.number for c in chapters]

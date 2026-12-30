@@ -144,6 +144,37 @@ def pdf_matches(pdf: Path, course: str, unit: int) -> str | None:
     return text_matches(text, course, unit)
 
 
+def _squash(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower().replace("&", "and"))
+
+
+def cover_problem(pdf: Path, title: str, chapter: int) -> str | None:
+    """None if the PDF's cover shows this lesson's title, and the chapter number
+    printed with it (if any) is this one. For chapters numbered by their order."""
+    from pypdf import PdfReader
+    try:
+        text = PdfReader(str(pdf)).pages[0].extract_text() or ""
+    except Exception as e:
+        return f"the PDF's cover could not be read ({e.__class__.__name__})"
+    return cover_text_problem(text, title, chapter)
+
+
+def cover_text_problem(text: str, title: str, chapter: int) -> str | None:
+    # Spaces and punctuation are ignored: covers have "Structure,Purpose" or letter-spaced
+    # titles. Only the number right before the title counts: some covers still hold hidden
+    # text of the course they were copied from ("Unit 05 Chapter 01 - ...").
+    cover, want = _squash(text), _squash(title)
+    if not want or want not in cover:
+        return f"the PDF's cover does not show the lesson's title \"{title[:100]}\""
+    numbers = []
+    for m in re.finditer(re.escape(want), cover):
+        n = re.search(r"chapter0*(\d+)$", cover[:m.start()])
+        numbers.append(int(n.group(1)) if n else None)
+    if chapter in numbers or not any(numbers):
+        return None
+    return f"the PDF's cover says Chapter {next(n for n in numbers if n)}, but the lesson is number {chapter} in the unit"
+
+
 _COURSE_STOP_WORDS = {"in", "and", "the", "for", "of", "to", "rqf", "a", "an", "with", "extended"}
 # "researched in Unit 1": a mention of another unit, not the PDF's own unit
 _UNIT_CROSS_REF = r"(?:in|from|see|of|to|during|after|before|and|with)\s+"
